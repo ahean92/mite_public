@@ -1,0 +1,467 @@
+MODULE Simulator;
+
+REQUIRE Scheduler;
+
+NAMESPACE Simulator;
+
+CLASS SimStatus 'Статус сценария' {
+    draft 'Черновик',
+    running 'Запущен',
+    paused 'Пауза',
+    finished 'Завершён'
+}
+TABLE simStatus (SimStatus);
+
+CLASS SimTransport 'Транспорт' {
+    direct 'Напрямую в базу'
+}
+TABLE simTransport (SimTransport);
+
+CLASS SimEnd 'Окончание' {
+    never 'Бесконечно',
+    ticks 'После N тиков',
+    date 'До даты'
+}
+TABLE simEnd (SimEnd);
+
+CLASS SimGenerator 'Генератор' {
+    constant 'Постоянное',
+    sine 'Синусоида',
+    ramp 'Плавный переход',
+    step 'Ступенька'
+}
+TABLE simGenerator (SimGenerator);
+
+CLASS SimParam 'Параметр сигнала' {
+    base 'База',
+    target 'Цель',
+    sigma 'Шум'
+}
+TABLE simParam (SimParam);
+
+CLASS SimScenario 'Сценарий симуляции';
+TABLE simScenario (SimScenario);
+
+name 'Название' = DATA ISTRING (SimScenario) CHARWIDTH 30 IN id;
+note 'Описание' = DATA TEXT (SimScenario) IN base;
+presetKey = DATA STRING[20] (SimScenario);
+preset 'Пресет' (SimScenario s) = TRUE IF presetKey(s);
+
+status = DATA SimStatus (SimScenario);
+captionStatus 'Статус' (SimScenario s) = caption(status(s)) CHARWIDTH 10;
+status(SimScenario s) <- SimStatus.draft WHEN SET(s IS SimScenario);
+
+transport = DATA SimTransport (SimScenario);
+captionTransport 'Транспорт' (SimScenario s) = caption(transport(s)) CHARWIDTH 12;
+transport(SimScenario s) <- SimTransport.direct WHEN SET(s IS SimScenario);
+
+period 'Период тика, с' = DATA INTEGER (SimScenario);
+period(SimScenario s) <- 60 WHEN SET(s IS SimScenario);
+
+endType = DATA SimEnd (SimScenario);
+captionEnd 'Окончание' (SimScenario s) = caption(endType(s)) CHARWIDTH 12;
+endType(SimScenario s) <- SimEnd.never WHEN SET(s IS SimScenario);
+endTicks 'Тиков до окончания' = DATA INTEGER (SimScenario);
+endDateTime 'Окончание в' = DATA ZDATETIME (SimScenario);
+fromStart 'Перезапуск — с начала' = DATA BOOLEAN (SimScenario);
+
+startedAt 'Запущен в' = DATA ZDATETIME (SimScenario);
+lastTickAt 'Последний тик' = DATA ZDATETIME (SimScenario);
+nextTickAt 'Следующий тик' = DATA ZDATETIME (SimScenario);
+tickCount 'Тиков' = DATA INTEGER (SimScenario);
+virtualSec 'Виртуальное время, с' = DATA INTEGER (SimScenario);
+sentCount 'Отправлено' = DATA INTEGER (SimScenario);
+errorCount 'Ошибок' = DATA INTEGER (SimScenario);
+errorStreak 'Ошибок подряд' = DATA INTEGER (SimScenario);
+lastError 'Последняя ошибка' = DATA TEXT (SimScenario);
+shortError 'Последняя ошибка' (SimScenario s) = STRING[200](lastError(s));
+
+CONSTRAINT SimScenario s IS SimScenario AND NOT period(s) >= 1
+    MESSAGE 'Период тика сценария — не меньше 1 с';
+CONSTRAINT transport(SimScenario s) = SimTransport.direct AND period(s) < 5
+    MESSAGE 'Период тика для транспорта «Напрямую в базу» — не меньше 5 с';
+CONSTRAINT endType(SimScenario s) = SimEnd.ticks AND NOT endTicks(s) > 0
+    MESSAGE 'Для окончания «После N тиков» задайте число тиков';
+CONSTRAINT endType(SimScenario s) = SimEnd.date AND NOT endDateTime(s)
+    MESSAGE 'Для окончания «До даты» задайте дату окончания';
+runningCount () = GROUP SUM 1 IF status(SimScenario s) = SimStatus.running;
+
+CONSTRAINT runningCount() > 10
+    MESSAGE 'Одновременно запущенных сценариев может быть не больше 10';
+
+CLASS SimSensor 'Виртуальный датчик';
+TABLE simSensor (SimSensor);
+
+scenario = DATA SimScenario (SimSensor) NONULL DELETE;
+name 'Название' = DATA ISTRING (SimSensor) CHARWIDTH 20 IN id;
+
+CONSTRAINT [GROUP SUM 1 BY scenario(SimSensor ss)](SimScenario s) > 100
+    MESSAGE 'В сценарии может быть не больше 100 виртуальных датчиков';
+
+CLASS SimSignal 'Сигнал';
+TABLE simSignal (SimSignal);
+
+sensor = DATA SimSensor (SimSignal) NONULL DELETE;
+scenario (SimSignal g) = scenario(sensor(g));
+name 'Название' = DATA ISTRING (SimSignal) CHARWIDTH 15 IN id;
+fullName 'Сигнал' (SimSignal g) = CONCAT ' / ', name(sensor(g)), name(g) CHARWIDTH 30;
+
+kind = DATA SimGenerator (SimSignal);
+captionKind 'Генератор' (SimSignal g) = caption(kind(g)) CHARWIDTH 12;
+kind(SimSignal g) <- SimGenerator.constant WHEN SET(g IS SimSignal);
+
+base 'База' = DATA DOUBLE (SimSignal);
+amplitude 'Амплитуда' = DATA DOUBLE (SimSignal);
+periodMin 'Период, мин' = DATA INTEGER (SimSignal);
+periodMin(SimSignal g) <- 1440 WHEN SET(g IS SimSignal);
+phase 'Фаза, °' = DATA DOUBLE (SimSignal);
+sigma 'Шум (σ)' = DATA DOUBLE (SimSignal);
+min 'Минимум' = DATA DOUBLE (SimSignal);
+max 'Максимум' = DATA DOUBLE (SimSignal);
+target 'Цель' = DATA DOUBLE (SimSignal);
+rampMin 'Переход, мин' = DATA DOUBLE (SimSignal);
+
+rampFrom = DATA DOUBLE (SimSignal);
+rampStart = DATA INTEGER (SimSignal);
+rampTarget = DATA DOUBLE (SimSignal);
+
+CONSTRAINT [GROUP SUM 1 BY sensor(SimSignal g)](SimSensor ss) > 16
+    MESSAGE 'У виртуального датчика может быть не больше 16 сигналов';
+CONSTRAINT SimSignal g IS SimSignal AND NOT base(g)
+    MESSAGE 'У сигнала не задана база';
+CONSTRAINT kind(SimSignal g) = SimGenerator.sine AND NOT periodMin(g) > 0
+    MESSAGE 'Период синусоиды — больше нуля минут';
+
+FORM simSignals 'Сигналы'
+    OBJECTS g = SimSignal
+    PROPERTIES(g) READONLY fullName, captionKind
+    LIST SimSignal OBJECT g
+;
+
+CLASS SimEvent 'Событие сценария';
+TABLE simEvent (SimEvent);
+
+scenario = DATA SimScenario (SimEvent) NONULL DELETE;
+atSec 'Время от старта, с' = DATA INTEGER (SimEvent);
+signal = DATA SimSignal (SimEvent) NONULL DELETE;
+nameSignal 'Сигнал' (SimEvent e) = fullName(signal(e));
+param = DATA SimParam (SimEvent);
+captionParam 'Параметр' (SimEvent e) = caption(param(e)) CHARWIDTH 8;
+param(SimEvent e) <- SimParam.target WHEN SET(e IS SimEvent);
+value 'Значение' = DATA DOUBLE (SimEvent);
+
+CONSTRAINT signal(SimEvent e) AND NOT scenario(signal(e)) = scenario(e) CHECKED BY signal[SimEvent]
+    MESSAGE 'Сигнал события должен принадлежать сценарию события';
+
+activeEvent (SimSignal g, SimParam p) = GROUP LAST SimEvent e ORDER atSec(e), e
+    WHERE atSec(e) <= virtualSec(scenario(e)) BY signal(e), param(e);
+
+baseNow (SimSignal g) = OVERRIDE value(activeEvent(g, SimParam.base)), base(g);
+targetNow (SimSignal g) = OVERRIDE value(activeEvent(g, SimParam.target)), target(g);
+
+sinDeg = FORMULA DOUBLE 'sin(radians(CAST($1 AS double precision)))';
+gaussNoise = FORMULA DOUBLE 'CAST($1 AS double precision) * sqrt(-2.0 * ln(1.0 - random())) * cos(2.0 * pi() * random())';
+
+rampValue (SimSignal g) = rampFrom(g) + (rampTarget(g) - rampFrom(g)) *
+    (IF rampMin(g) > 0 THEN (MIN 1.0, (virtualSec(scenario(g)) - rampStart(g)) / (60.0 * rampMin(g))) ELSE 1.0);
+
+tickTime = DATA LOCAL ZDATETIME ();
+tickValue = DATA LOCAL DOUBLE (SimSignal);
+deliverError = DATA LOCAL NESTED TEXT ();
+
+deliver ABSTRACT CASE (SimScenario);
+
+copy ABSTRACT LIST (SimSignal, SimSignal);
+
+toBind = DATA LOCAL BOOLEAN (SimScenario);
+bind ABSTRACT LIST ();
+
+tickTask () = scheduledTask(r'Симулятор: тик');
+
+due (SimScenario s) = status(s) = SimStatus.running AND NOT nextTickAt(s) > currentZDateTime();
+
+fail (SimScenario s, TEXT message) {
+    NEWSESSION {
+        errorCount(s) <- errorCount(s) (+) 1;
+        errorStreak(s) <- errorStreak(s) (+) 1;
+        lastError(s) <- message;
+        IF NOT nextTickAt(s) > currentZDateTime() THEN
+            nextTickAt(s) <- sumSeconds(currentZDateTime(), period(s));
+        IF errorStreak(s) >= 10 AND status(s) = SimStatus.running THEN
+            status(s) <- SimStatus.paused;
+        APPLY;
+    }
+}
+
+tick (SimScenario s) {
+    NEWSESSION {
+        IF NOT due(s) THEN RETURN;
+
+        IF endType(s) = SimEnd.date AND NOT endDateTime(s) > currentZDateTime() THEN {
+            status(s) <- SimStatus.finished;
+            APPLY;
+            RETURN;
+        }
+
+        tickTime() <- IF subtractSeconds(nextTickAt(s), currentZDateTime()) > period(s)
+            THEN currentZDateTime() ELSE nextTickAt(s);
+
+        LOCAL reset = BOOLEAN (SimSignal);
+        reset(SimSignal g) <- TRUE WHERE scenario(g) = s AND kind(g) = SimGenerator.ramp
+            AND targetNow(g) AND NOT targetNow(g) = rampTarget(g);
+        rampFrom(SimSignal g) <- (OVERRIDE rampValue(g), baseNow(g)) WHERE reset(g);
+        rampStart(SimSignal g) <- virtualSec(s) WHERE reset(g);
+        rampTarget(SimSignal g) <- targetNow(g) WHERE reset(g);
+
+        tickValue(SimSignal g) <- (MAX min(g), (MIN max(g),
+            (CASE
+                WHEN kind(g) = SimGenerator.sine THEN
+                    baseNow(g) + (OVERRIDE amplitude(g), 0.0) *
+                        sinDeg(360.0 * virtualSec(s) / (60 * periodMin(g)) + (OVERRIDE phase(g), 0.0))
+                WHEN kind(g) = SimGenerator.step THEN (OVERRIDE targetNow(g), baseNow(g))
+                WHEN kind(g) = SimGenerator.ramp THEN (OVERRIDE rampValue(g), baseNow(g))
+                ELSE baseNow(g))
+            + (OVERRIDE gaussNoise(OVERRIDE value(activeEvent(g, SimParam.sigma)), sigma(g)), 0.0)))
+            IF scenario(g) = s;
+
+        tickCount(s) <- tickCount(s) (+) 1;
+        virtualSec(s) <- virtualSec(s) (+) period(s);
+        lastTickAt(s) <- tickTime();
+        nextTickAt(s) <- sumSeconds(tickTime(), period(s));
+        IF endType(s) = SimEnd.ticks AND tickCount(s) >= endTicks(s) THEN
+            status(s) <- SimStatus.finished;
+
+        deliverError() <- NULL;
+        deliver(s);
+        IF NOT deliverError() THEN
+            errorStreak(s) <- NULL;
+        APPLY;
+        IF canceled() THEN
+            fail(s, applyMessage());
+        ELSE IF deliverError() THEN
+            fail(s, deliverError());
+    }
+}
+
+tick 'Симулятор: тик' () {
+    IF NOT runningCount() THEN {
+        NEWTHREAD NEWSESSION {
+            IF NOT runningCount() THEN {
+                active(tickTask()) <- NULL;
+                APPLY;
+            }
+        } SCHEDULE DELAY 2000;
+        RETURN;
+    }
+    FOR due(SimScenario s) ORDER s DO
+        TRY {
+            tick(s);
+        } CATCH {
+            fail(s, messageCaughtException());
+        }
+}
+
+onFinallyStarted() + {
+    IF NOT tickTask() THEN {
+        createScheduledTask(r'Симулятор: тик', dateTimeToDateTime(currentDate(), 00:00), 5, SchedulerStartType.afterFinish);
+        createScheduledTaskDetail(r'Симулятор: тик', 1, r'Simulator.tick[]');
+    }
+    active(tickTask()) <- TRUE IF runningCount();
+}
+
+start 'Старт' (SimScenario s) {
+    NEWSESSION {
+        IF status(s) = SimStatus.running OR status(s) = SimStatus.paused THEN RETURN;
+        IF endType(s) = SimEnd.date AND NOT endDateTime(s) > currentZDateTime() THEN {
+            MESSAGE 'Дата окончания сценария уже прошла: перенесите её на карточке сценария';
+            RETURN;
+        }
+        IF fromStart(s) OR NOT tickCount(s) OR (endType(s) = SimEnd.ticks AND tickCount(s) >= endTicks(s)) THEN {
+            tickCount(s) <- NULL;
+            virtualSec(s) <- 0;
+            startedAt(s) <- currentZDateTime();
+            lastTickAt(s) <- NULL;
+            rampFrom(SimSignal g) <- NULL WHERE scenario(g) = s;
+            rampStart(SimSignal g) <- NULL WHERE scenario(g) = s;
+            rampTarget(SimSignal g) <- NULL WHERE scenario(g) = s;
+        }
+        nextTickAt(s) <- currentZDateTime();
+        errorStreak(s) <- NULL;
+        status(s) <- SimStatus.running;
+        active(tickTask()) <- TRUE;
+        APPLY;
+    }
+}
+
+resume 'Продолжить' (SimScenario s) {
+    NEWSESSION {
+        IF NOT status(s) = SimStatus.paused THEN RETURN;
+        nextTickAt(s) <- MAX nextTickAt(s), currentZDateTime();
+        errorStreak(s) <- NULL;
+        status(s) <- SimStatus.running;
+        active(tickTask()) <- TRUE;
+        APPLY;
+    }
+}
+
+pause 'Пауза' (SimScenario s) {
+    NEWSESSION {
+        status(s) <- SimStatus.paused WHERE status(s) = SimStatus.running;
+        APPLY;
+    }
+}
+
+stop 'Стоп' (SimScenario s) {
+    NEWSESSION {
+        status(s) <- SimStatus.finished WHERE status(s) = SimStatus.running OR status(s) = SimStatus.paused;
+        APPLY;
+    }
+}
+
+copiedSensor = DATA LOCAL SimSensor (SimSensor);
+copiedSignal = DATA LOCAL SimSignal (SimSignal);
+
+copy 'Копировать' (SimScenario s) {
+    NEWSESSION {
+        NEW n = SimScenario {
+            name(n) <- name(s) + ' (копия)';
+            note(n) <- note(s);
+            transport(n) <- transport(s);
+            period(n) <- period(s);
+            endType(n) <- endType(s);
+            endTicks(n) <- endTicks(s);
+            endDateTime(n) <- endDateTime(s);
+            fromStart(n) <- fromStart(s);
+            FOR scenario(SimSensor os) = s NEW ns = SimSensor DO {
+                scenario(ns) <- n;
+                name(ns) <- name(os);
+                copiedSensor(os) <- ns;
+            }
+            FOR scenario(SimSignal og) = s NEW ng = SimSignal DO {
+                sensor(ng) <- copiedSensor(sensor(og));
+                name(ng) <- name(og);
+                kind(ng) <- kind(og);
+                base(ng) <- base(og);
+                amplitude(ng) <- amplitude(og);
+                periodMin(ng) <- periodMin(og);
+                phase(ng) <- phase(og);
+                sigma(ng) <- sigma(og);
+                min(ng) <- min(og);
+                max(ng) <- max(og);
+                target(ng) <- target(og);
+                rampMin(ng) <- rampMin(og);
+                copiedSignal(og) <- ng;
+                copy(ng, og);
+            }
+            FOR scenario(SimEvent oe) = s NEW ne = SimEvent DO {
+                scenario(ne) <- n;
+                signal(ne) <- copiedSignal(signal(oe));
+                atSec(ne) <- atSec(oe);
+                param(ne) <- param(oe);
+                value(ne) <- value(oe);
+            }
+            toBind(n) <- TRUE;
+            bind();
+        }
+        APPLY;
+    }
+}
+
+FORM simScenario 'Сценарий симуляции'
+    OBJECTS s = SimScenario PANEL
+    PROPERTIES(s) name, captionTransport, period, captionEnd,
+                  endTicks SHOWIF endType(s) = SimEnd.ticks, endDateTime SHOWIF endType(s) = SimEnd.date,
+                  fromStart, note
+    PROPERTIES(s) READONLY captionStatus, startedAt, lastTickAt, nextTickAt, virtualSec, tickCount, sentCount, errorCount, lastError
+
+    OBJECTS ss = SimSensor
+    PROPERTIES(ss) name, NEW, DELETE
+    FILTERS scenario(ss) = s
+
+    OBJECTS g = SimSignal
+    PROPERTIES(g) name, captionKind, base, amplitude, periodMin, phase, sigma, min, max, target, rampMin, NEW, DELETE
+    FILTERS sensor(g) = ss
+
+    OBJECTS e = SimEvent
+    PROPERTIES(e) atSec, nameSignal, captionParam, value, NEW, DELETE
+    FILTERS scenario(e) = s
+    ORDERS atSec(e)
+
+    EDIT SimScenario OBJECT s
+;
+
+DESIGN simScenario {
+    OBJECTS {
+        NEW header {
+            horizontal = TRUE;
+            NEW settings {
+                caption = 'Параметры';
+                MOVE PROPERTY(name(s));
+                MOVE PROPERTY(captionTransport(s));
+                MOVE PROPERTY(period(s));
+                MOVE PROPERTY(captionEnd(s));
+                MOVE PROPERTY(endTicks(s));
+                MOVE PROPERTY(endDateTime(s));
+                MOVE PROPERTY(fromStart(s));
+            }
+            NEW state {
+                caption = 'Состояние';
+                MOVE PROPERTY(captionStatus(s));
+                MOVE PROPERTY(startedAt(s));
+                MOVE PROPERTY(lastTickAt(s));
+                MOVE PROPERTY(nextTickAt(s));
+                MOVE PROPERTY(virtualSec(s));
+                MOVE PROPERTY(tickCount(s));
+                MOVE PROPERTY(sentCount(s));
+                MOVE PROPERTY(errorCount(s));
+            }
+            NEW texts {
+                fill = 1;
+                MOVE PROPERTY(note(s)) {
+                    fill = 1;
+                    charHeight = 4;
+                    captionVertical = TRUE;
+                }
+                MOVE PROPERTY(lastError(s)) {
+                    fill = 1;
+                    valueHeight = -1;
+                    captionVertical = TRUE;
+                }
+            }
+        }
+        NEW details {
+            fill = 1;
+            tabbed = TRUE;
+            NEW sensors {
+                caption = 'Датчики и сигналы';
+                horizontal = TRUE;
+                MOVE BOX(ss);
+                MOVE BOX(g) {
+                    fill = 3;
+                }
+            }
+            MOVE BOX(e) {
+                caption = 'События';
+            }
+        }
+    }
+}
+
+FORM simScenarios 'Сценарии'
+    OBJECTS s = SimScenario
+    PROPERTIES(s) READONLY name, preset, captionStatus, captionTransport, period, startedAt, lastTickAt,
+                           tickCount, sentCount, errorCount, shortError
+    PROPERTIES(s) TOOLBAR start SHOWIF NOT (status(s) = SimStatus.running OR status(s) = SimStatus.paused),
+                          resume SHOWIF status(s) = SimStatus.paused,
+                          pause SHOWIF status(s) = SimStatus.running,
+                          stop SHOWIF status(s) = SimStatus.running OR status(s) = SimStatus.paused,
+                          copy
+    PROPERTIES(s) NEWSESSION NEW, EDIT, DELETE
+    EVENTS ON SCHEDULE PERIOD 5 formRefresh()
+;
+
+NAVIGATOR {
+    NEW FOLDER simulation 'Симуляция' WINDOW toolbar {
+        NEW simScenarios;
+    }
+}

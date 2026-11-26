@@ -1,0 +1,136 @@
+MODULE SimulatorPresets;
+
+REQUIRE Simulator;
+
+NAMESPACE Simulator;
+
+presetScenario (STRING[20] k) = GROUP MAX SimScenario s BY presetKey(s);
+
+loadPresets 'Загрузить пресеты' () {
+    NEWSESSION {
+        IF NOT presetScenario(r'daily') THEN
+            NEW s = SimScenario {
+                name(s) <- r'Температура и влажность: суточный цикл';
+                note(s) <- 'Два термогигрометра: температура 4–22 °C по синусоиде с периодом 24 ч, влажность 45–75 % в противофазе, умеренный шум. Тик 5 мин.';
+                presetKey(s) <- r'daily';
+                period(s) <- 300;
+                NEW ss = SimSensor {
+                    scenario(ss) <- s;
+                    name(ss) <- 'Термогигрометр 1';
+                    NEW g = SimSignal {
+                        sensor(g) <- ss;
+                        name(g) <- r'Температура';
+                        kind(g) <- SimGenerator.sine;
+                        base(g) <- 13.0;
+                        amplitude(g) <- 9.0;
+                        periodMin(g) <- 1440;
+                        phase(g) <- 0.0;
+                        sigma(g) <- 0.3;
+                    }
+                    NEW g = SimSignal {
+                        sensor(g) <- ss;
+                        name(g) <- r'Влажность';
+                        kind(g) <- SimGenerator.sine;
+                        base(g) <- 60.0;
+                        amplitude(g) <- 15.0;
+                        periodMin(g) <- 1440;
+                        phase(g) <- 180.0;
+                        sigma(g) <- 1.0;
+                        min(g) <- 0.0;
+                        max(g) <- 100.0;
+                    }
+                }
+                NEW ss = SimSensor {
+                    scenario(ss) <- s;
+                    name(ss) <- 'Термогигрометр 2';
+                    NEW g = SimSignal {
+                        sensor(g) <- ss;
+                        name(g) <- r'Температура';
+                        kind(g) <- SimGenerator.sine;
+                        base(g) <- 13.0;
+                        amplitude(g) <- 9.0;
+                        periodMin(g) <- 1440;
+                        phase(g) <- 45.0;
+                        sigma(g) <- 0.3;
+                    }
+                    NEW g = SimSignal {
+                        sensor(g) <- ss;
+                        name(g) <- r'Влажность';
+                        kind(g) <- SimGenerator.sine;
+                        base(g) <- 60.0;
+                        amplitude(g) <- 15.0;
+                        periodMin(g) <- 1440;
+                        phase(g) <- 225.0;
+                        sigma(g) <- 1.0;
+                        min(g) <- 0.0;
+                        max(g) <- 100.0;
+                    }
+                }
+            }
+
+        IF NOT presetScenario(r'coldroom') THEN
+            NEW s = SimScenario {
+                name(s) <- r'Холодильная камера: авария и восстановление';
+                note(s) <- 'Две камеры с нормой 2–8 °C. В камере 1 через 2 ч температура плавно уходит к 12 °C за 30 мин, через 5 ч возвращается к 4 °C. Камера 2 — контрольная, в норме. Тик 1 мин.';
+                presetKey(s) <- r'coldroom';
+                period(s) <- 60;
+                NEW ss = SimSensor {
+                    scenario(ss) <- s;
+                    name(ss) <- 'Камера 1';
+                    NEW g = SimSignal {
+                        sensor(g) <- ss;
+                        name(g) <- r'Температура';
+                        kind(g) <- SimGenerator.ramp;
+                        base(g) <- 4.0;
+                        rampMin(g) <- 30.0;
+                        sigma(g) <- 0.2;
+                        NEW e = SimEvent {
+                            scenario(e) <- s;
+                            signal(e) <- g;
+                            atSec(e) <- 7200;
+                            param(e) <- SimParam.target;
+                            value(e) <- 12.0;
+                        }
+                        NEW e = SimEvent {
+                            scenario(e) <- s;
+                            signal(e) <- g;
+                            atSec(e) <- 18000;
+                            param(e) <- SimParam.target;
+                            value(e) <- 4.0;
+                        }
+                    }
+                }
+                NEW ss = SimSensor {
+                    scenario(ss) <- s;
+                    name(ss) <- 'Камера 2';
+                    NEW g = SimSignal {
+                        sensor(g) <- ss;
+                        name(g) <- r'Температура';
+                        kind(g) <- SimGenerator.constant;
+                        base(g) <- 5.0;
+                        sigma(g) <- 0.2;
+                    }
+                }
+            }
+
+        toBind(SimScenario s) <- preset(s);
+        bind();
+        APPLY;
+    }
+}
+
+shortNote 'Описание' (SimScenario s) = STRING[150](note(s)) CHARWIDTH 50;
+
+FORM simPresets 'Пресеты'
+    OBJECTS s = SimScenario
+    PROPERTIES(s) READONLY name, period, shortNote
+    PROPERTIES() loadPresets DRAW s TOOLBAR
+    PROPERTIES(s) fromPreset 'Создать сценарий из пресета' = copy TOOLBAR
+    FILTERS preset(s)
+;
+
+NAVIGATOR {
+    simulation {
+        NEW simPresets;
+    }
+}

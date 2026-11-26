@@ -1,0 +1,117 @@
+MODULE SimulatorMite;
+
+REQUIRE Simulator, Mite;
+
+NAMESPACE Simulator;
+
+device = DATA Device (SimSensor);
+idDevice 'Датчик mite' (SimSensor ss) = id(device(ss));
+
+measurementType = DATA MeasurementType (SimSignal);
+nameMeasurementType 'Тип измерения' (SimSignal g) = name(measurementType(g));
+
+CONSTRAINT SimSignal g IS SimSignal AND NOT measurementType(g)
+    MESSAGE 'У сигнала не задан тип измерения mite';
+CONSTRAINT measurementType(SimSignal g) AND device(sensor(g)) AND NOT number(type(device(sensor(g))), measurementType(g))
+    CHECKED BY measurementType[SimSignal]
+    MESSAGE 'Тип измерения сигнала не входит в раскладку типа датчика mite';
+CONSTRAINT [GROUP SUM 1 BY sensor(SimSignal g), measurementType(g)](SimSensor ss, MeasurementType mt) > 1
+    MESSAGE 'Тип измерения повторяется в сигналах одного виртуального датчика';
+
+WHEN LOCAL CHANGED(measurementType(SimSignal g)) AND NOT name(g) DO
+    name(g) <- ISTRING(name(measurementType(g)));
+
+copy(SimSignal to, SimSignal from) + {
+    measurementType(to) <- measurementType(from);
+}
+
+simOrganization () = Organization.organization(r'Симулятор (демо)');
+simDeviceType () = GROUP MAX DeviceType t IF id(t) = 950;
+nextSimTypeId () = (OVERRIDE (GROUP MAX id(MeasurementType mt) IF id(mt) >= 951 AND id(mt) <= 999), 950) + 1;
+nextSimDeviceId () = (OVERRIDE (GROUP MAX id(Device d) IF id(d) >= 950001 AND id(d) <= 950999), 950000) + 1;
+
+CONSTRAINT device(SimSensor ss) AND NOT organization(device(ss)) = simOrganization()
+    CHECKED BY device[SimSensor]
+    MESSAGE 'Виртуальный датчик привязывается только к датчику организации «Симулятор (демо)»';
+
+ensureSimDomain () {
+    IF NOT temperatureType() THEN
+        NEW mt = MeasurementType {
+            id(mt) <- nextSimTypeId();
+            name(mt) <- r'Температура';
+        }
+    IF NOT humidityType() THEN
+        NEW mt = MeasurementType {
+            id(mt) <- nextSimTypeId();
+            name(mt) <- r'Влажность';
+        }
+    IF NOT simDeviceType() THEN
+        NEW t = DeviceType {
+            id(t) <- 950;
+            name(t) <- 'Симулятор (демо)';
+        }
+    IF NOT number(simDeviceType(), temperatureType()) THEN
+        number(simDeviceType(), temperatureType()) <- 1;
+    IF NOT number(simDeviceType(), humidityType()) THEN
+        number(simDeviceType(), humidityType()) <- 2;
+    IF NOT simOrganization() THEN
+        NEW o = Organization {
+            name(o) <- r'Симулятор (демо)';
+            unn(o) <- '950000000';
+            address(o) <- 'Виртуальная площадка симулятора';
+            contact(o) <- 'Администратор сервера';
+            phone(o) <- '-';
+            site(o) <- '-';
+            email(o) <- '-';
+        }
+}
+
+needDevice = DATA LOCAL BOOLEAN (SimSensor);
+
+createDevices () {
+    ensureSimDomain();
+    LOCAL newId = INTEGER (SimSensor);
+    newId(SimSensor ss) <- nextSimDeviceId() - 1 + (PARTITION SUM 1 IF needDevice(ss) AND NOT device(ss) ORDER ss);
+    IF (GROUP MAX newId(SimSensor ss)) > 950999 THEN {
+        MESSAGE 'Диапазон датчиков симулятора 950001–950999 исчерпан' NOWAIT;
+        RETURN;
+    }
+    FOR newId(SimSensor ss) NEW d = Device DO {
+        id(d) <- newId(ss);
+        type(d) <- simDeviceType();
+        organization(d) <- simOrganization();
+        device(ss) <- d;
+    }
+}
+
+createDevice 'Создать датчик mite' (SimSensor ss) {
+    needDevice(SimSensor x) <- x = ss;
+    createDevices();
+}
+
+bind() + {
+    needDevice(SimSensor ss) <- toBind(scenario(ss));
+    createDevices();
+    measurementType(SimSignal g) <- temperatureType() WHERE toBind(scenario(g)) AND NOT measurementType(g) AND name(g) = r'Температура';
+    measurementType(SimSignal g) <- humidityType() WHERE toBind(scenario(g)) AND NOT measurementType(g) AND name(g) = r'Влажность';
+}
+
+sensorValue = DATA LOCAL DOUBLE (SimSensor, MeasurementType);
+
+deliver(SimScenario s) + WHEN transport(s) = SimTransport.direct THEN {
+    deliverError() <- 'Виртуальный датчик не привязан к датчику mite: ' +
+        (GROUP CONCAT name(SimSensor ss) IF scenario(ss) = s AND NOT device(ss), ', ' ORDER ss);
+    sensorValue(SimSensor ss, MeasurementType mt) <- (GROUP MAX tickValue(SimSignal g) IF sensor(g) = ss AND measurementType(g) = mt)
+        IF scenario(ss) = s AND device(ss);
+    FOR scenario(SimSensor ss) = s AND (GROUP SUM 1 IF sensorValue(ss, MeasurementType mt)) NEW m = Measurement DO {
+        device(m) <- device(ss);
+        dateTime(m) <- tickTime();
+        unAdjustedValue(m, MeasurementType mt) <- sensorValue(ss, mt);
+        sentCount(s) <- sentCount(s) (+) 1;
+    }
+}
+
+EXTEND FORM simScenario
+    PROPERTIES(ss) idDevice, createDevice TOOLBAR SHOWIF NOT device(ss)
+    PROPERTIES(g) nameMeasurementType AFTER name(g)
+;
