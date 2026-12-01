@@ -394,6 +394,7 @@ DESIGN simScenario {
     OBJECTS {
         NEW header {
             horizontal = TRUE;
+            alignment = STRETCH;
             NEW settings {
                 caption = 'Параметры';
                 MOVE PROPERTY(name(s));
@@ -423,7 +424,6 @@ DESIGN simScenario {
                     captionVertical = TRUE;
                 }
                 MOVE PROPERTY(lastError(s)) {
-                    fill = 1;
                     valueHeight = -1;
                     captionVertical = TRUE;
                 }
